@@ -3,7 +3,7 @@ import html
 import os
 
 from aiohttp import web
-
+from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -15,9 +15,10 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 from aiogram.types import (CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
-from simplex import (InputError, format_result, get_result, init_state,
+from simplex import (InputError, canon_text, format_result, get_result, init_state,
                      parse_expr, render_state, step)
 
+load_dotenv()
 router = Router()
 
 
@@ -57,7 +58,8 @@ async def start(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
         "Я розв'язую задачі лінійного програмування симплекс-методом.\n"
-        "Підтримуються лише обмеження виду ≤.\n\nОберіть тип задачі:",
+        "Підтримуються обмеження ≤, ≥ та =. Якщо є ≥ або =, автоматично "
+        "застосовується метод штучного базису.\n\nОберіть тип задачі:",
         reply_markup=mode_keyboard())
 
 
@@ -65,7 +67,7 @@ async def start(message: Message, state: FSMContext):
 async def choose_mode(call: CallbackQuery, state: FSMContext):
     await state.update_data(mode=call.data.split(":")[1])
     await state.set_state(Form.objective)
-    await call.message.answer("Введіть цільову функцію, наприклад: 2x+5y")
+    await call.message.answer("Введіть цільову функцію, наприклад: 2x+5y або -2x1+x2")
     await call.answer()
 
 
@@ -79,9 +81,9 @@ async def get_objective(message: Message, state: FSMContext):
     await state.update_data(objective=message.text)
     await state.set_state(Form.constraints)
     await message.answer(
-        "Введіть обмеження, кожне з нового рядка (одним повідомленням):\n" \
-        "x+2y&lt;=8\n3x+2y≤12\n"
-        "Для ПК версій після першого обмеження комбінація клавіш Shift+Enter\n" \
+        "Введіть обмеження, кожне з нового рядка (одним повідомленням):\n"
+        "x+2y&lt;=8\n3x+2y&gt;=12\nx-y=1\n"
+        "Для ПК версій після першого обмеження комбінація клавіш Shift+Enter\n"
         "Для мобільної версії просто перехід на новий рядок\n")
 
 
@@ -96,8 +98,12 @@ async def get_constraints(message: Message, state: FSMContext):
         return
     await state.update_data(sim=st)
     await state.set_state(Form.stepping)
-    await message.answer(table_block("Початкова таблиця", st),
-                         reply_markup=step_keyboard())
+
+    canon = canon_text(st)
+    if canon:                                   # метод штучного базису: спершу канонічна форма
+        await message.answer(f"<pre>{html.escape(canon)}</pre>")
+    title = "Початкова таблиця" + (" допоміжної задачі" if st["phase"] == 1 else "")
+    await message.answer(table_block(title, st), reply_markup=step_keyboard())
 
 
 @router.callback_query(Form.stepping, F.data.startswith("step:"))
