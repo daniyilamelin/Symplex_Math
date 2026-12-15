@@ -1,6 +1,8 @@
-import asyncio
+import hashlib
 import html
 import os
+
+from aiohttp import web
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -9,14 +11,12 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiogram.types import (CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 
 from simplex import (InputError, format_result, get_result, init_state,
                      parse_expr, render_state, step)
-
-from dotenv import load_dotenv
-load_dotenv()
 
 router = Router()
 
@@ -144,18 +144,42 @@ async def on_step(call: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("step:"))
 async def stale_button(call: CallbackQuery):
-    await call.answer("Ця задача вже завершена. Нова: /new", show_alert=True)
+    await call.answer("Ця задача вже завершена або бот перезапускався. Нова: /new", show_alert=True)
 
 
-async def main():
+WEBHOOK_PATH = "/webhook"
+
+
+async def on_startup(bot: Bot, base_url: str, secret: str):
+    await bot.set_webhook(f"{base_url}{WEBHOOK_PATH}", secret_token=secret)
+
+
+async def health(request: web.Request) -> web.Response:
+    return web.Response(text="ok")           # сюди можна пінгувати, щоб сервіс не засинав
+
+
+def main():
     token = os.getenv("BOT_TOKEN")
     if not token:
         raise SystemExit("Задайте токен: змінна середовища BOT_TOKEN")
+    # Render сам задає RENDER_EXTERNAL_URL; WEBHOOK_URL потрібен лише для іншого хостингу
+    base_url = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL", "")).rstrip("/")
+    if not base_url:
+        raise SystemExit("Задайте WEBHOOK_URL (публічна адреса сервісу, https://...)")
+    secret = hashlib.sha256(token.encode()).hexdigest()[:32]   # Telegram підписує запити цим ключем
+
     bot = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
-    await dp.start_polling(bot)
+    dp.startup.register(on_startup)
+
+    app = web.Application()
+    app.router.add_get("/", health)
+    SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=secret).register(app, path=WEBHOOK_PATH)
+    setup_application(app, dp, bot=bot, base_url=base_url, secret=secret)
+
+    web.run_app(app, host="0.0.0.0", port=int(os.getenv("PORT", "8080")))
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

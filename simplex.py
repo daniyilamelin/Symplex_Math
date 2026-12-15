@@ -105,6 +105,27 @@ def render_state(st):
     return render(st["top"], st["left"], table)
 
 
+def _pivot(st, row, col):
+    """Перерахунок таблиці навколо елемента (row, col) та обмін підписів. Повертає s."""
+    table = _to(st["table"])
+    n, m = st["n"], st["m"]
+    s = table[row][col]
+    old = [r[:] for r in table]
+    for i in range(m + 1):
+        for j in range(n + 1):
+            if i == row and j == col:
+                table[i][j] = 1 / s
+            elif i == row:
+                table[i][j] = old[row][j] / s
+            elif j == col:
+                table[i][j] = -old[i][col] / s
+            else:
+                table[i][j] = (old[i][j] * s - old[i][col] * old[row][j]) / s
+    st["left"][row], st["top"][col] = st["top"][col], st["left"][row]  # обмін підписів
+    st["table"] = _from(table)
+    return s
+
+
 def step(st):
     """Одна ітерація. Повертає заголовок кроку або None, якщо метод зупинився
     (тоді st['status'] = optimal або unbounded)."""
@@ -126,34 +147,49 @@ def step(st):
     _, row = min(ratios)
     s = table[row][col]
 
-    old = [r[:] for r in table]
-    for i in range(m + 1):
-        for j in range(n + 1):
-            if i == row and j == col:
-                table[i][j] = 1 / s
-            elif i == row:
-                table[i][j] = old[row][j] / s
-            elif j == col:
-                table[i][j] = -old[i][col] / s
-            else:
-                table[i][j] = (old[i][j] * s - old[i][col] * old[row][j]) / s
-
-    st["left"][row], st["top"][col] = st["top"][col], st["left"][row]  # обмін підписів
+    s = _pivot(st, row, col)
     st["iter"] += 1
-    st["table"] = _from(table)
     return (f"Ітерація {st['iter']}: розв'язувальний елемент "
             f"({st['left'][row]} ↔ {st['top'][col]}) = {fmt(s)}")
 
 
+def _solution(st):
+    """Значення змінних з таблиці: зліва в таблиці це права частина рядка, зверху це 0."""
+    table = _to(st["table"])
+    return {name: (table[st["left"].index(name)][-1] if name in st["left"] else Fraction(0))
+            for name in st["names"]}
+
+
+def find_alternative(st):
+    """Оптимум є, але в рядку F стоїть 0 у небазисній змінній: розв'язків нескінченно багато.
+    Повертає {'kind': 'vertex', 'solution': ...} (ще одна вершина), {'kind': 'ray'} або None."""
+    table = _to(st["table"])
+    m, n = st["m"], st["n"]
+    base = _solution(st)
+    for col in range(n):
+        if table[-1][col] != 0:
+            continue
+        ratios = [(table[i][-1] / table[i][col], i)
+                  for i in range(m) if table[i][col] > 0]
+        if not ratios:
+            return {"kind": "ray"}
+        _, row = min(ratios)
+        cp = {**st, "top": st["top"][:], "left": st["left"][:],
+              "table": [r[:] for r in st["table"]]}
+        _pivot(cp, row, col)
+        other = _solution(cp)
+        if other != base:
+            return {"kind": "vertex", "solution": other}
+    return None
+
+
 def get_result(st):
-    res = {"status": st["status"], "solution": None, "value": None}
+    res = {"status": st["status"], "solution": None, "value": None, "alt": None}
     if st["status"] == "optimal":
         table = _to(st["table"])
-        sol = {}
-        for name in st["names"]:
-            sol[name] = table[st["left"].index(name)][-1] if name in st["left"] else Fraction(0)
-        res["solution"] = sol
+        res["solution"] = _solution(st)
         res["value"] = st["sign"] * table[-1][-1]
+        res["alt"] = find_alternative(st)
     return res
 
 
@@ -178,7 +214,17 @@ def format_result(res):
     if res["status"] == "limit":
         return "Перевищено ліміт ітерацій."
     parts = [f"{k} = {fmt(v)}" for k, v in res["solution"].items()]
-    return "Опорний план: " + ", ".join(parts) + f"\nF = {fmt(res['value'])}"
+    text = "Опорний план: " + ", ".join(parts) + f"\nF = {fmt(res['value'])}"
+    alt = res.get("alt")
+    if alt and alt["kind"] == "vertex":
+        other = ", ".join(f"{k} = {fmt(v)}" for k, v in alt["solution"].items())
+        text += ("\n\nУвага: в рядку F є нуль у небазисній змінній, тому розв'язків "
+                 f"нескінченно багато.\nЩе один оптимальний план: {other}\n"
+                 "Усі точки відрізка між цими двома планами теж дають таке саме F.")
+    elif alt and alt["kind"] == "ray":
+        text += ("\n\nУвага: в рядку F є нуль у небазисній змінній, тому розв'язків "
+                 "нескінченно багато (множина оптимальних планів необмежена).")
+    return text
 
 
 if __name__ == "__main__":
