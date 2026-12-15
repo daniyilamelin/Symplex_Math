@@ -166,8 +166,8 @@ def init_state(objective, constraints, mode="max"):
         canon = (["Канонічна форма:",
                   f"F = {_lin(zip(c, names))} → {mode}"]
                  + eqs
-                 + [f"Допоміжна задача: {' + '.join(all_w)} → min",
-                    "Порядок змінних: " + ", ".join(names + all_t + all_w)])
+                 + [f"Допоміжна задача: {'-'.join([''] + all_w)} → max",
+                       "Порядок змінних: " + ", ".join(names + all_t + all_w)])
     else:
         frow = [-v for v in obj] + [Fraction(0)] * (len(ge_cols) + 1)
         phase = 2
